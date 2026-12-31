@@ -72,6 +72,7 @@ dialog p{margin:0 0 14px;line-height:1.55;font-size:15px;color:#cfe0e7}
 [hidden]{display:none!important}
 @media(max-width:740px){.brand small{display:none}#panel{width:205px;padding:13px 14px}#score{font-size:34px}#buttons button{height:50px;padding:0 20px;font-size:16px}}
 @media(max-width:480px){header{padding:14px}.brand b{font-size:23px}nav button{min-width:38px;height:38px;padding:0 9px}#panel{top:68px;bottom:auto;width:168px;padding:10px 12px}#score{font-size:28px}}
+.hand-choice{margin-bottom:12px}.hand-choice button{display:inline-flex;height:36px}
 </style>
 </head>
 <body class="aid-on">
@@ -112,6 +113,7 @@ dialog p{margin:0 0 14px;line-height:1.55;font-size:15px;color:#cfe0e7}
     </div>
     <span id="desc">25 clays going away from the cliff-top trap house. Up to 2 shots per clay.</span>
     <span id="bestLine">Best score: —</span>
+    <div class="hand-choice"><button id="handToggleBtn" class="mode-pill" type="button">VR controls: Right-handed</button></div>
     <div id="buttons">
       <button id="startBtn" class="hot">
         <svg viewBox="0 0 24 24" style="fill:currentColor;stroke:none"><path d="M6 4l14 8-14 8z"/></svg>
@@ -155,6 +157,6 @@ dialog p{margin:0 0 14px;line-height:1.55;font-size:15px;color:#cfe0e7}
     <button id="dialogSecondary">Return to Start</button>
   </div>
 </dialog>
-<script type="module" src="./game.js"></script>
+<script type="module" src="./game.js?v=two-handed-1"></script>
 </body>
 </html>

@@ -667,8 +667,9 @@ const vrHudCtx = vrHudCanvas.getContext('2d');
 const vrHudTex = new THREE.CanvasTexture(vrHudCanvas);
 vrHudTex.colorSpace = THREE.SRGBColorSpace;
 
+const vrBoardGroup = new THREE.Group();
 {
-  const boardGroup = new THREE.Group();
+  const boardGroup = vrBoardGroup;
   boardGroup.position.set(1.58, 1.18, -2.55);
   boardGroup.rotation.y = -0.52;
   const post = new THREE.Mesh(new THREE.BoxGeometry(0.09, 1.5, 0.09), new THREE.MeshLambertMaterial({ color: 0x3f2d1d }));
@@ -747,21 +748,221 @@ const shotgun = buildShotgun();
 shotgunMount.add(shotgun.root);
 scene.add(shotgunMount);
 
-const leftHandMesh = new THREE.Mesh(
-  new THREE.TorusGeometry(0.032, 0.008, 8, 16),
-  new THREE.MeshBasicMaterial({ color: 0xff8a4c, transparent: true, opacity: 0.75 })
-);
-leftHandMesh.visible = false;
-scene.add(leftHandMesh);
+// ============================================================================
+// WebXR Controllers and two-handed shotgun
+// ============================================================================
+const HAND_STORAGE_KEY = 'clifftop_handedness_v1';
+const handToggleBtn = document.getElementById('handToggleBtn');
+let dominantHand = 'right';
+try {
+  if (localStorage.getItem(HAND_STORAGE_KEY) === 'left') dominantHand = 'left';
+} catch (_) {}
 
-// ============================================================================
-// WebXR Controllers
-// ============================================================================
 const controllers = [renderer.xr.getController(0), renderer.xr.getController(1)];
 const controllerMeta = [
   { handedness: null, inputSource: null, prevButtons: [] },
   { handedness: null, inputSource: null, prevButtons: [] }
 ];
+
+function otherHand(hand) { return hand === 'left' ? 'right' : 'left'; }
+
+function makeLabel(width, height) {
+  const cv = document.createElement('canvas');
+  cv.width = 512; cv.height = 128;
+  const ctx = cv.getContext('2d');
+  const tex = new THREE.CanvasTexture(cv);
+  tex.colorSpace = THREE.SRGBColorSpace;
+  const sprite = new THREE.Sprite(new THREE.SpriteMaterial({
+    map: tex, transparent: true, depthTest: false, depthWrite: false
+  }));
+  sprite.scale.set(width, height, 1);
+  sprite.renderOrder = 10;
+  let previous = '';
+  return {
+    sprite,
+    set(text, color = '#ffffff') {
+      const key = text + color;
+      if (key === previous) return;
+      previous = key;
+      ctx.clearRect(0, 0, 512, 128);
+      ctx.fillStyle = 'rgba(12,32,43,0.88)';
+      ctx.fillRect(0, 8, 512, 112);
+      ctx.fillStyle = color;
+      ctx.font = '700 44px Arial, sans-serif';
+      ctx.textAlign = 'center';
+      ctx.textBaseline = 'middle';
+      ctx.fillText(text, 256, 65, 488);
+      tex.needsUpdate = true;
+    }
+  };
+}
+
+// Procedural gloved hands work without downloading controller models.
+function buildHand(hand) {
+  const root = new THREE.Group();
+  const side = hand === 'left' ? -1 : 1;
+  const tint = hand === 'left' ? 0x48c6d9 : 0xff8a4c;
+  const mat = new THREE.MeshLambertMaterial({ color: tint, emissive: tint, emissiveIntensity: 0.18 });
+  const cuffMat = new THREE.MeshLambertMaterial({ color: 0x263944 });
+  function part(geo, material, x, y, z, sx = 1, sy = 1, sz = 1) {
+    const m = new THREE.Mesh(geo, material);
+    m.position.set(x * side, y, z);
+    m.scale.set(sx, sy, sz);
+    root.add(m);
+    return m;
+  }
+  const ball = new THREE.SphereGeometry(1, 10, 8);
+  part(ball, mat, 0.006, -0.035, 0.025, 0.038, 0.025, 0.052);
+  part(ball, cuffMat, 0.009, -0.048, 0.087, 0.032, 0.029, 0.041);
+  for (let i = 0; i < 4; i++) {
+    const f = part(ball, mat, -0.004 + i * 0.004, -0.027 + (i === 0 ? 0.004 : 0), -0.012 + i * 0.021, 0.047 - i * 0.004, 0.013, 0.012);
+    f.rotation.z = -side * 0.25;
+  }
+  const thumb = part(ball, mat, -0.035, -0.006, -0.005, 0.014, 0.014, 0.039);
+  thumb.rotation.y = side * 0.35;
+  const ring = part(new THREE.TorusGeometry(0.052, 0.007, 6, 20), cuffMat, 0.018, -0.012, 0.035);
+  ring.rotation.x = Math.PI / 2;
+  root.rotation.x = -0.26;
+  root.visible = false;
+  return root;
+}
+
+const handVisuals = {
+  left: buildHand('left'),
+  right: buildHand('right')
+};
+scene.add(handVisuals.left, handVisuals.right);
+
+const forendCue = new THREE.Group();
+forendCue.position.set(0, -0.015, -0.32);
+const cueMat = new THREE.MeshBasicMaterial({
+  color: 0x48c6d9, transparent: true, opacity: 0.85, depthWrite: false, side: THREE.DoubleSide
+});
+for (const z of [-0.13, 0, 0.13]) {
+  const ring = new THREE.Mesh(new THREE.TorusGeometry(z === 0 ? 0.044 : 0.033, 0.004, 6, 24), cueMat);
+  ring.position.z = z;
+  forendCue.add(ring);
+}
+const cueSleeve = new THREE.Mesh(
+  new THREE.CylinderGeometry(0.032, 0.032, 0.28, 12, 1, true),
+  new THREE.MeshBasicMaterial({ color: 0x48c6d9, transparent: true, opacity: 0.18, depthWrite: false, side: THREE.DoubleSide })
+);
+cueSleeve.rotation.x = Math.PI / 2;
+forendCue.add(cueSleeve);
+const cueLabel = makeLabel(0.24, 0.06);
+cueLabel.sprite.position.set(0, -0.10, -0.22);
+forendCue.add(cueLabel.sprite);
+forendCue.visible = false;
+shotgunMount.add(forendCue);
+
+// World-space handedness switch, available throughout a VR session.
+const vrHandCanvas = document.createElement('canvas');
+vrHandCanvas.width = 512;
+vrHandCanvas.height = 144;
+const vrHandCtx = vrHandCanvas.getContext('2d');
+const vrHandTex = new THREE.CanvasTexture(vrHandCanvas);
+vrHandTex.colorSpace = THREE.SRGBColorSpace;
+const vrHandPanel = new THREE.Mesh(
+  new THREE.PlaneGeometry(0.88, 0.2475),
+  new THREE.MeshBasicMaterial({ map: vrHandTex, side: THREE.DoubleSide })
+);
+vrHandPanel.position.set(0, 0.49, 0.03);
+vrHandPanel.visible = false;
+vrBoardGroup.add(vrHandPanel);
+
+const menuRaycaster = new THREE.Raycaster();
+const menuPointers = controllers.map((ctrl) => {
+  const geo = new THREE.BufferGeometry().setFromPoints([new THREE.Vector3(0, 0, 0), new THREE.Vector3(0, 0, -1)]);
+  const line = new THREE.Line(geo, new THREE.LineBasicMaterial({ color: 0xffb484, transparent: true, opacity: 0.85 }));
+  line.visible = false;
+  line.frustumCulled = false;
+  ctrl.add(line);
+  return line;
+});
+
+let handPanelDrawKey = '';
+function drawHandPanel(hovered = false) {
+  const key = dominantHand + hovered;
+  if (key === handPanelDrawKey) return;
+  handPanelDrawKey = key;
+  const c = vrHandCtx;
+  c.fillStyle = hovered ? '#f64b19' : '#102732';
+  c.fillRect(0, 0, 512, 144);
+  c.strokeStyle = '#ff8a4c';
+  c.lineWidth = 5;
+  c.strokeRect(3, 3, 506, 138);
+  c.textAlign = 'center';
+  c.fillStyle = '#ffffff';
+  c.font = '700 38px Arial, sans-serif';
+  c.fillText((dominantHand === 'left' ? 'LEFT-HANDED' : 'RIGHT-HANDED') + '  |  SWITCH', 256, 59);
+  c.fillStyle = '#d6e6ec';
+  c.font = '600 25px Arial, sans-serif';
+  c.fillText('Point + trigger, or press a thumbstick', 256, 108);
+  vrHandTex.needsUpdate = true;
+}
+
+let twoHandBlend = 0;
+let twoHandEngaged = false;
+let previousTriggerIndex = null;
+
+function setDominantHand(hand) {
+  dominantHand = hand === 'left' ? 'left' : 'right';
+  try { localStorage.setItem(HAND_STORAGE_KEY, dominantHand); } catch (_) {}
+  twoHandBlend = 0;
+  twoHandEngaged = false;
+  previousTriggerIndex = null;
+  refreshHandedness();
+}
+
+function refreshHandedness() {
+  handToggleBtn.textContent = dominantHand === 'left' ? 'VR controls: Left-handed' : 'VR controls: Right-handed';
+  handToggleBtn.setAttribute('aria-label', handToggleBtn.textContent + '. Switch to ' + otherHand(dominantHand) + '-handed');
+  handToggleBtn.title = 'Switch to ' + otherHand(dominantHand) + '-handed VR controls';
+  drawHandPanel();
+}
+
+handToggleBtn.addEventListener('click', () => {
+  setDominantHand(otherHand(dominantHand));
+});
+refreshHandedness();
+
+function controllerAvailable(idx) {
+  return idx !== null && idx !== undefined && Boolean(controllerMeta[idx].inputSource) && controllers[idx].visible;
+}
+
+function findHand(hand) {
+  for (let i = 0; i < controllers.length; i++) {
+    if (controllerMeta[i].handedness === hand && controllerMeta[i].inputSource) return i;
+  }
+  return null;
+}
+
+function getTriggerControllerIndex() {
+  const preferred = findHand(dominantHand);
+  if (preferred !== null && controllerAvailable(preferred)) return preferred;
+  for (let i = 0; i < controllers.length; i++) {
+    if (controllerAvailable(i)) return i;
+  }
+  return preferred;
+}
+
+function getSupportControllerIndex(triggerIdx) {
+  if (triggerIdx === null) return null;
+  for (let i = 0; i < controllers.length; i++) {
+    if (i !== triggerIdx && controllerAvailable(i)) return i;
+  }
+  return null;
+}
+
+function handPanelHit(idx) {
+  if (!state.isVR || !vrHandPanel.visible || !controllerAvailable(idx)) return null;
+  vrHandPanel.updateWorldMatrix(true, false);
+  controllers[idx].updateWorldMatrix(true, false);
+  const origin = controllers[idx].getWorldPosition(new THREE.Vector3());
+  const direction = new THREE.Vector3(0, 0, -1).applyQuaternion(controllers[idx].getWorldQuaternion(new THREE.Quaternion()));
+  menuRaycaster.set(origin, direction);
+  return menuRaycaster.intersectObject(vrHandPanel, false)[0] || null;
+}
 
 controllers.forEach((ctrl, idx) => {
   playerRig.add(ctrl);
@@ -777,34 +978,50 @@ controllers.forEach((ctrl, idx) => {
   });
   ctrl.addEventListener('selectstart', () => {
     audio.unlock();
-    const rIdx = getRightControllerIndex();
-    if (idx === rIdx) {
-      handleVRTrigger();
-    } else if (state.phase === 'playing' && state.waitingForPull) {
-      triggerPull();
+    if (handPanelHit(idx)) {
+      setDominantHand(otherHand(dominantHand));
+      pulseController(idx, 0.35, 40);
+      updateShotgunTransform(0);
+      return;
     }
+    if (state.isVR) updateShotgunTransform(0);
+    handleVRTrigger();
   });
 });
 
-function getRightControllerIndex() {
-  for (let i = 0; i < 2; i++) if (controllerMeta[i].handedness === 'right') return i;
-  for (let i = 0; i < 2; i++) if (controllerMeta[i].inputSource) return i;
-  return null;
-}
-
-function getLeftControllerIndex() {
-  for (let i = 0; i < 2; i++) if (controllerMeta[i].handedness === 'left') return i;
-  return null;
+function pulseController(idx, intensity, durationMs) {
+  if (idx === null || idx === undefined) return;
+  const src = controllerMeta[idx].inputSource;
+  const gp = src && src.gamepad;
+  if (!gp) return;
+  try {
+    if (gp.hapticActuators && gp.hapticActuators.length > 0) {
+      gp.hapticActuators[0].pulse(intensity, durationMs);
+    } else if (gp.vibrationActuator && gp.vibrationActuator.playEffect) {
+      gp.vibrationActuator.playEffect('dual-rumble', {
+        duration: durationMs, strongMagnitude: intensity, weakMagnitude: intensity
+      }).catch(() => {});
+    }
+  } catch (_) {}
 }
 
 function pulseHaptics(intensity, durationMs) {
-  const rIdx = getRightControllerIndex();
-  if (rIdx === null) return;
-  const src = controllerMeta[rIdx].inputSource;
-  const gp = src && src.gamepad;
-  if (gp && gp.hapticActuators && gp.hapticActuators.length > 0) {
-    try { gp.hapticActuators[0].pulse(intensity, durationMs); } catch (_) {}
+  const idx = getTriggerControllerIndex();
+  pulseController(idx, intensity, durationMs);
+  if (twoHandBlend > 0.05) {
+    pulseController(getSupportControllerIndex(idx), intensity * 0.65, durationMs);
   }
+}
+
+function hideVRHands() {
+  handVisuals.left.visible = false;
+  handVisuals.right.visible = false;
+  forendCue.visible = false;
+  vrHandPanel.visible = false;
+  menuPointers.forEach((line) => { line.visible = false; });
+  twoHandBlend = 0;
+  twoHandEngaged = false;
+  previousTriggerIndex = null;
 }
 
 // ============================================================================
@@ -1253,6 +1470,7 @@ function fireShotgun() {
   shotgun.muzzleFlash.visible = true;
   shotgun.muzzleFlash.rotation.z = Math.random() * Math.PI * 2;
 
+  shotgunMount.updateMatrixWorld(true);
   shotgun.muzzle.getWorldPosition(_muzzlePos);
   shotgun.muzzle.getWorldQuaternion(_muzzleQuat);
   _muzzleDir.set(0, 0, -1).applyQuaternion(_muzzleQuat).normalize();
@@ -1388,7 +1606,7 @@ infoBtn.addEventListener('click', () => {
   newBestBadge.hidden = true;
   dialogTitle.textContent = 'Controls & Modes';
   dialogBody.innerHTML =
-    '<p><strong>Meta Quest 2:</strong> Stand in the cliff-top box and aim with your <strong>right controller</strong> (bring your left hand up near the forend to steady two-handed). Pull <strong>Trigger</strong> to fire. Press <strong>A / X</strong> to call Pull or start, and <strong>B / Y</strong> to switch modes or return.</p>' +
+    '<p><strong>Meta Quest 2:</strong> Stand in the cliff-top box. The shotgun grip stays in your chosen trigger hand. Bring your other hand anywhere along the marked forend to aim with both hands; lower it to aim one-handed. <strong>Either trigger fires.</strong> Switch left-handed / right-handed on the start screen, by pointing at the panel above the VR scoreboard, or by pressing a thumbstick. Press <strong>A / X</strong> to call Pull or start, and <strong>B / Y</strong> to switch modes or return.</p>' +
     '<p><strong>Desktop &amp; Touch:</strong> Move the mouse (or drag) to aim and <strong>Click / Tap</strong> to fire. Press <strong>P</strong> or <strong>Space</strong> to call Pull, <strong>A</strong> to toggle the desktop aim aid, and <strong>Esc</strong> to return.</p>' +
     '<p><strong>Tip:</strong> Shot takes a split second to reach distant clays — swing ahead of crossing targets to lead your shot!</p>';
   dialogPrimary.textContent = 'Got it';
@@ -1431,7 +1649,7 @@ vrBtn.addEventListener('click', async () => {
     await renderer.xr.setSession(session);
     vrLabel.textContent = 'Exit VR';
     session.addEventListener('end', () => {
-      xrSession = null; state.isVR = false; leftHandMesh.visible = false;
+      xrSession = null; state.isVR = false; hideVRHands();
       document.body.classList.remove('vr-active'); vrLabel.textContent = 'Enter VR';
     });
     if (state.phase === 'start') startRound();
@@ -1462,6 +1680,13 @@ function pollVRButtons() {
         returnToStart();
       }
     }
+    // xr-standard gamepad: button 3 is the thumbstick press.
+    const pressedStick = Boolean(gp.buttons[3] && gp.buttons[3].pressed);
+    if (pressedStick && !prev[3]) {
+      setDominantHand(otherHand(dominantHand));
+      pulseController(i, 0.35, 40);
+    }
+    prev[3] = pressedStick;
     prev[4] = pressedA; prev[5] = pressedB;
   }
 }
@@ -1469,6 +1694,10 @@ function pollVRButtons() {
 // ============================================================================
 // Main Simulation & Render Loop
 // ============================================================================
+const _supportDir = new THREE.Vector3();
+const _supportTarget = new THREE.Vector3();
+const _forward = new THREE.Vector3();
+const _gunUp = new THREE.Vector3();
 const _rightPos = new THREE.Vector3();
 const _rightQuat = new THREE.Quaternion();
 const _leftPos = new THREE.Vector3();
@@ -1501,37 +1730,108 @@ function updateShotgunTransform(dt) {
   const kickPitch = state.recoil * 0.14;
 
   if (state.isVR) {
-    const rIdx = getRightControllerIndex();
-    const lIdx = getLeftControllerIndex();
-    if (rIdx !== null) {
+    const rIdx = getTriggerControllerIndex();
+    const lIdx = getSupportControllerIndex(rIdx);
+    handVisuals.left.visible = false;
+    handVisuals.right.visible = false;
+    controllers.forEach((ctrl, i) => {
+      const hand = controllerMeta[i].handedness;
+      const visual = handVisuals[hand];
+      if (visual && controllerAvailable(i)) {
+        ctrl.getWorldPosition(visual.position);
+        ctrl.getWorldQuaternion(visual.quaternion);
+        visual.rotateX(-0.26);
+        visual.visible = true;
+      }
+    });
+
+    shotgunMount.visible = controllerAvailable(rIdx);
+    if (controllerAvailable(rIdx)) {
       controllers[rIdx].getWorldPosition(_rightPos);
       controllers[rIdx].getWorldQuaternion(_rightQuat);
       _rightQuat.multiply(_ergoPitch);
       shotgunMount.position.copy(_rightPos);
-
-      let steadying = false;
-      if (lIdx !== null && controllerMeta[lIdx].inputSource) {
-        controllers[lIdx].getWorldPosition(_leftPos);
-        leftHandMesh.position.copy(_leftPos);
-        leftHandMesh.visible = true;
-        const dist = _leftPos.distanceTo(_rightPos);
-        if (dist > 0.16 && dist < 0.88) {
-          steadying = true;
-          _lookMat.lookAt(_rightPos, _leftPos, _upVec);
-          _twoHandQuat.setFromRotationMatrix(_lookMat);
-          shotgunMount.quaternion.slerp(_twoHandQuat, 0.42);
-        }
-      } else {
-        leftHandMesh.visible = false;
+      if (previousTriggerIndex !== rIdx) {
+        twoHandBlend = 0;
+        twoHandEngaged = false;
+        previousTriggerIndex = rIdx;
       }
-      if (!steadying) shotgunMount.quaternion.copy(_rightQuat);
+
+      let engaged = false;
+      if (lIdx !== null) {
+        controllers[lIdx].getWorldPosition(_leftPos);
+        _supportDir.copy(_leftPos).sub(_rightPos);
+        const dist = _supportDir.length();
+        if (dist > 0.0001) {
+          _supportDir.divideScalar(dist);
+          _forward.set(0, 0, -1).applyQuaternion(_rightQuat);
+          const angle = Math.acos(THREE.MathUtils.clamp(_forward.dot(_supportDir), -1, 1));
+          // A wide cone and slight hysteresis avoid needing precise placement.
+          const maxAngle = THREE.MathUtils.degToRad(twoHandEngaged ? 90 : 80);
+          engaged = dist >= (twoHandEngaged ? 0.09 : 0.12)
+            && dist <= (twoHandEngaged ? 1.10 : 1.00)
+            && angle <= maxAngle;
+          if (engaged) {
+            _gunUp.set(0, 1, 0).applyQuaternion(_rightQuat);
+            if (Math.abs(_gunUp.dot(_supportDir)) > 0.98) {
+              _gunUp.copy(_upVec);
+              if (Math.abs(_gunUp.dot(_supportDir)) > 0.98) _gunUp.set(0, 0, -1);
+            }
+            _supportTarget.copy(_rightPos).add(_supportDir);
+            _lookMat.lookAt(_rightPos, _supportTarget, _gunUp);
+            _twoHandQuat.setFromRotationMatrix(_lookMat);
+          }
+        }
+      }
+      if (engaged && !twoHandEngaged) pulseController(lIdx, 0.25, 30);
+      twoHandEngaged = engaged;
+      const targetBlend = engaged ? 1 : 0;
+      twoHandBlend += (targetBlend - twoHandBlend) * (1 - Math.exp(-dt * 14));
+      if (Math.abs(targetBlend - twoHandBlend) < 0.001) twoHandBlend = targetBlend;
+
+      shotgunMount.quaternion.copy(_rightQuat);
+      if (twoHandBlend > 0) {
+        const smooth = twoHandBlend * twoHandBlend * (3 - 2 * twoHandBlend);
+        shotgunMount.quaternion.slerp(_twoHandQuat, smooth);
+      }
+
+      forendCue.visible = true;
+      const supportIdx = lIdx;
+      const supportName = supportIdx !== null
+        ? controllerMeta[supportIdx].handedness
+        : otherHand(controllerMeta[rIdx].handedness);
+      const cueColor = engaged ? 0x65e39a : (supportName === 'left' ? 0x48c6d9 : 0xff8a4c);
+      cueMat.color.setHex(cueColor);
+      cueSleeve.material.color.setHex(cueColor);
+      cueMat.opacity = engaged ? 0.40 : 0.85;
+      cueLabel.sprite.visible = !engaged;
+      cueLabel.set('Place ' + (supportName || 'support').toUpperCase() + ' hand here');
+    } else {
+      forendCue.visible = false;
+      twoHandBlend = 0;
+      twoHandEngaged = false;
     }
+
+    vrHandPanel.visible = true;
+    let hovered = false;
+    controllers.forEach((ctrl, i) => {
+      const hit = handPanelHit(i);
+      const line = menuPointers[i];
+      line.visible = Boolean(hit);
+      if (hit) {
+        hovered = true;
+        line.scale.z = hit.distance;
+      }
+    });
+    drawHandPanel(hovered);
   } else {
+    shotgunMount.visible = true;
+    const handSide = dominantHand === 'left' ? -1 : 1;
     if (state.phase === 'playing') {
       camera.rotation.order = 'YXZ';
       camera.rotation.y = THREE.MathUtils.lerp(camera.rotation.y, state.aimYaw * 0.65, Math.min(1, dt * 12));
       camera.rotation.x = THREE.MathUtils.lerp(camera.rotation.x, state.aimPitch * 0.65, Math.min(1, dt * 12));
-      shotgunMount.position.set(0.18, 1.44, -0.18);
+      shotgunMount.position.set(0.18 * handSide, 1.44, -0.18);
       shotgunMount.rotation.order = 'YXZ';
       shotgunMount.rotation.y = state.aimYaw;
       shotgunMount.rotation.x = state.aimPitch;
@@ -1540,13 +1840,14 @@ function updateShotgunTransform(dt) {
       camera.rotation.order = 'YXZ';
       camera.rotation.y = Math.sin(t) * 0.14;
       camera.rotation.x = 0.04 + Math.cos(t * 0.7) * 0.025;
-      shotgunMount.position.set(0.24, 1.32, -0.25);
+      shotgunMount.position.set(0.24 * handSide, 1.32, -0.25);
       shotgunMount.rotation.order = 'YXZ';
       shotgunMount.rotation.y = Math.sin(t) * 0.12 - 0.08;
       shotgunMount.rotation.x = -0.05;
     }
   }
-  shotgun.root.position.set(0, 0, kickZ);
+  // Keep the VR grip anchored in the trigger hand, including during recoil.
+  shotgun.root.position.set(0, 0, state.isVR ? 0 : kickZ);
   shotgun.root.rotation.x = kickPitch;
 }
 
