@@ -1,4 +1,5 @@
 import * as THREE from './clays/vendor/three.module.min.js';
+import { RangeAssistant3D } from './assets/assistant-3d.js';
 
 // ============================================================================
 // LANE 07 — High-Detail 10 m ISSF Air Pistol Range (WebXR + Desktop + Touch)
@@ -1493,119 +1494,13 @@ const _pPos = new THREE.Vector3();
 const _pQuat = new THREE.Quaternion();
 
 // ============================================================================
-// Range assistant (anime billboard)
+// Range assistant (Rigged 3D animated character with billboard fallback)
 // ============================================================================
-const ASSISTANT_KEY = 'lane07-assistant';
-function loadAssistantPref() {
-  try { return localStorage.getItem(ASSISTANT_KEY) !== 'off'; } catch (_) { return true; }
-}
-const assistant = {
-  enabled: loadAssistantPref(),
-  phase: 'offering', // offering | walking | watching
-  t: 0,
-  walkT: 0,
-  bubbleT: 0,
-  side: 1,
-  clock: 0
-};
-const ASSISTANT_H = 1.70; // plane height; figure spans ~1013/1024 of it => ~1.68 m
-const assistantGroup = new THREE.Group();
-assistantGroup.name = 'assistant';
-rangeRoot.add(assistantGroup);
-
-function makeAssistantPlane(url, aspect) {
-  const tex = new THREE.TextureLoader().load(url);
-  tex.colorSpace = THREE.SRGBColorSpace;
-  tex.anisotropy = 4;
-  const mat = new THREE.MeshBasicMaterial({
-    map: tex, transparent: true, alphaTest: 0.35, side: THREE.DoubleSide, depthWrite: true
-  });
-  const mesh = new THREE.Mesh(new THREE.PlaneGeometry(ASSISTANT_H * aspect, ASSISTANT_H), mat);
-  // feet sit ~6 px above the bottom of the 1024 px image
-  mesh.position.y = ASSISTANT_H * (0.5 - 6 / 1024);
-  return mesh;
-}
-const assistantHand = makeAssistantPlane('./assets/assistant-handing.webp', 431 / 1024);
-const assistantWatch = makeAssistantPlane('./assets/assistant-watching.webp', 303 / 1024);
-assistantGroup.add(assistantHand, assistantWatch);
-
-// Soft contact shadow
-function makeShadowTexture() {
-  const c = document.createElement('canvas');
-  c.width = c.height = 128;
-  const g = c.getContext('2d');
-  const grad = g.createRadialGradient(64, 64, 4, 64, 64, 62);
-  grad.addColorStop(0, 'rgba(0,0,0,0.55)');
-  grad.addColorStop(0.55, 'rgba(0,0,0,0.28)');
-  grad.addColorStop(1, 'rgba(0,0,0,0)');
-  g.fillStyle = grad;
-  g.fillRect(0, 0, 128, 128);
-  const t = new THREE.CanvasTexture(c);
-  t.colorSpace = THREE.SRGBColorSpace;
-  return t;
-}
-const assistantShadow = new THREE.Mesh(
-  new THREE.PlaneGeometry(0.62, 0.46).rotateX(-Math.PI / 2),
-  new THREE.MeshBasicMaterial({ map: makeShadowTexture(), transparent: true, depthWrite: false })
-);
-assistantShadow.position.y = 0.004;
-assistantShadow.renderOrder = 1;
-rangeRoot.add(assistantShadow);
-
-// Speech bubble
-const bubbleCanvas = document.createElement('canvas');
-bubbleCanvas.width = 512; bubbleCanvas.height = 200;
-const bubbleTex = new THREE.CanvasTexture(bubbleCanvas);
-bubbleTex.colorSpace = THREE.SRGBColorSpace;
-function drawBubble(text) {
-  const g = bubbleCanvas.getContext('2d');
-  g.clearRect(0, 0, 512, 200);
-  g.fillStyle = '#fffaf2';
-  g.strokeStyle = '#1d2b33';
-  g.lineWidth = 8;
-  g.beginPath();
-  g.roundRect(10, 10, 492, 140, 40);
-  g.fill(); g.stroke();
-  g.beginPath();
-  g.moveTo(230, 148); g.lineTo(256, 192); g.lineTo(282, 148);
-  g.fillStyle = '#fffaf2'; g.fill();
-  g.fillStyle = '#1d2b33';
-  g.font = 'italic 900 64px Arial, sans-serif';
-  g.textAlign = 'center'; g.textBaseline = 'middle';
-  g.fillText(text, 256, 82);
-  bubbleTex.needsUpdate = true;
-}
-const assistantBubble = new THREE.Mesh(
-  new THREE.PlaneGeometry(0.62, 0.24),
-  new THREE.MeshBasicMaterial({ map: bubbleTex, transparent: true, depthWrite: false, side: THREE.DoubleSide })
-);
-assistantBubble.visible = false;
-assistantBubble.renderOrder = 3;
-rangeRoot.add(assistantBubble);
-
-// VR toggle button on the side divider
-const toggleCanvas = document.createElement('canvas');
-toggleCanvas.width = 256; toggleCanvas.height = 96;
-const toggleTex = new THREE.CanvasTexture(toggleCanvas);
-toggleTex.colorSpace = THREE.SRGBColorSpace;
-function drawToggle() {
-  const g = toggleCanvas.getContext('2d');
-  g.fillStyle = assistant.enabled ? '#ff682e' : '#22343d';
-  g.fillRect(0, 0, 256, 96);
-  g.strokeStyle = '#ffffffaa'; g.lineWidth = 6; g.strokeRect(3, 3, 250, 90);
-  g.fillStyle = '#fff';
-  g.font = '900 34px Arial, sans-serif';
-  g.textAlign = 'center'; g.textBaseline = 'middle';
-  g.fillText('ASSISTANT: ' + (assistant.enabled ? 'ON' : 'OFF'), 128, 50);
-  toggleTex.needsUpdate = true;
-}
-const assistantToggleBtn = new THREE.Mesh(
-  new THREE.PlaneGeometry(0.26, 0.0975),
-  new THREE.MeshBasicMaterial({ map: toggleTex, side: THREE.DoubleSide })
-);
-rangeRoot.add(assistantToggleBtn);
-drawToggle();
-
+const propAirPistol = buildMatchPistol().root;
+propAirPistol.rotation.set(0.12, Math.PI * 0.48, 0.05);
+const _aOffer = new THREE.Vector3();
+const _aWatch = new THREE.Vector3();
+const _aTargetLook = new THREE.Vector3(0, 1.4, -10);
 const _aCam = new THREE.Vector3();
 const _aP = new THREE.Vector3();
 const _aDir = new THREE.Vector3();
@@ -1615,59 +1510,61 @@ const _aRay = new THREE.Raycaster();
 const _pistolInHands = new THREE.Vector3();
 
 function assistantSide() { return state.dominantHand === 'left' ? -1 : 1; }
-function offerPos(out) {
-  const s = assistantSide();
-  // pistol is held out on the image's left; stand her on the player's dominant side so it reaches toward centre
-  return out.set(s * 0.50, 0, -1.05);
+
+const assistant3D = new RangeAssistant3D({
+  parent: rangeRoot,
+  modelUrl: './assets/assistant-3d.glb',
+  fallbackHandUrl: './assets/assistant-handing.webp',
+  fallbackWatchUrl: './assets/assistant-watching.webp',
+  propPistol: propAirPistol,
+  storageKey: 'lane07-assistant',
+  getOfferPos: () => _aOffer.set(assistantSide() * 0.48, 0, -1.05),
+  getWatchPos: () => _aWatch.set(assistantSide() * 0.66, 0, 1.85),
+  getTargetLookPos: () => _aTargetLook
+});
+// Compatibility alias used by existing hooks
+const assistant = assistant3D;
+
+// VR toggle button on the side divider
+const toggleCanvas = document.createElement('canvas');
+toggleCanvas.width = 256; toggleCanvas.height = 96;
+const toggleTex = new THREE.CanvasTexture(toggleCanvas);
+toggleTex.colorSpace = THREE.SRGBColorSpace;
+function drawToggle() {
+  const g = toggleCanvas.getContext('2d');
+  g.fillStyle = assistant3D.enabled ? '#ff682e' : '#22343d';
+  g.fillRect(0, 0, 256, 96);
+  g.strokeStyle = '#ffffffaa'; g.lineWidth = 6; g.strokeRect(3, 3, 250, 90);
+  g.fillStyle = '#fff';
+  g.font = '900 34px Arial, sans-serif';
+  g.textAlign = 'center'; g.textBaseline = 'middle';
+  g.fillText('ASSISTANT: ' + (assistant3D.enabled ? 'ON' : 'OFF'), 128, 50);
+  toggleTex.needsUpdate = true;
 }
-function watchPos(out) {
-  const s = assistantSide();
-  return out.set(s * 0.66, 0, 1.95);
-}
+const assistantToggleBtn = new THREE.Mesh(
+  new THREE.PlaneGeometry(0.26, 0.0975),
+  new THREE.MeshBasicMaterial({ map: toggleTex, side: THREE.DoubleSide })
+);
+rangeRoot.add(assistantToggleBtn);
+drawToggle();
+
 function placeToggle() {
   const s = assistantSide();
   assistantToggleBtn.position.set(s * 0.785, 1.30, -0.35);
   assistantToggleBtn.rotation.y = s > 0 ? -Math.PI / 2 : Math.PI / 2;
 }
-
-// Pistol centre in the handing image: ~ (95, 205) px of 431x1024
-function pistolOfferWorld(out) {
-  const w = ASSISTANT_H * 431 / 1024;
-  const lx = (95 / 431 - 0.5) * w;
-  const ly = assistantHand.position.y + (0.5 - 205 / 1024) * ASSISTANT_H;
-  out.set(lx, ly, 0).applyQuaternion(assistantGroup.quaternion).add(assistantGroup.position);
-  return out;
-}
-
 function assistantReset() {
-  assistant.phase = 'offering';
-  assistant.walkT = 0;
-  assistant.bubbleT = 0;
-  assistantBubble.visible = false;
-  offerPos(assistantGroup.position);
-  assistantHand.visible = true;
-  assistantWatch.visible = false;
-  assistantHand.material.opacity = 1;
-  assistantWatch.material.opacity = 1;
-  applyAssistantVisibility();
-}
-function applyAssistantVisibility() {
-  const on = assistant.enabled;
-  assistantGroup.visible = on;
-  assistantShadow.visible = on;
-  if (!on) assistantBubble.visible = false;
-  pistolMount.visible = !(on && assistant.phase === 'offering');
+  assistant3D.reset();
+  pistolMount.visible = !assistant3D.isOffering();
 }
 function setAssistantEnabled(on, announce = true) {
-  assistant.enabled = on;
-  try { localStorage.setItem(ASSISTANT_KEY, on ? 'on' : 'off'); } catch (_) {}
+  assistant3D.setEnabled(on);
   const btn = document.getElementById('assistantBtn');
   if (btn) { btn.textContent = 'Assistant: ' + (on ? 'On' : 'Off'); btn.setAttribute('aria-pressed', String(on)); }
   drawToggle();
-  if (on) assistantReset(); else applyAssistantVisibility();
+  pistolMount.visible = !assistant3D.isOffering();
   if (announce) showFlash(on ? 'Range assistant on' : 'Range assistant off');
 }
-
 function playHandoverSound() {
   try {
     const ctx = audio.ctx;
@@ -1685,13 +1582,10 @@ function playHandoverSound() {
     });
   } catch (_) {}
 }
-
-function assistantOffering() { return assistant.enabled && assistant.phase === 'offering'; }
-
+function assistantOffering() { return assistant3D.isOffering(); }
 function assistantHandover(ctrlIdx) {
   if (!assistantOffering()) return false;
-  assistant.phase = 'walking';
-  assistant.walkT = 0;
+  assistant3D.handover();
   pistolMount.visible = true;
   playHandoverSound();
   if (state.isVR) {
@@ -1701,129 +1595,46 @@ function assistantHandover(ctrlIdx) {
   showFlash('Pistol received');
   return true;
 }
-
 function assistantSay(text, dur = 2.4) {
-  if (!assistant.enabled || assistant.phase === 'offering') return;
-  drawBubble(text);
-  assistantBubble.visible = true;
-  assistant.bubbleT = dur;
-}
-
-function cameraLocal(out) {
-  const cam = renderer.xr.isPresenting ? renderer.xr.getCamera() : camera;
-  cam.getWorldPosition(out);
-  _aInv.copy(rangeRoot.quaternion).invert();
-  return out.sub(rangeRoot.position).applyQuaternion(_aInv);
-}
-
-// Returns true if the ray from controller idx hits the assistant
-function controllerHitsAssistant(idx) {
-  const ctrl = controllers[idx];
-  ctrl.getWorldPosition(_aP);
-  ctrl.getWorldQuaternion(_aQ);
-  _aDir.set(0, 0, -1).applyQuaternion(_aQ);
-  _aRay.set(_aP, _aDir);
-  _aRay.far = 6;
-  const hits = _aRay.intersectObjects([assistantHand, assistantWatch], false);
-  return hits.some((h) => h.object.visible && sampleAlpha(h) > 0.4);
-}
-const _alphaCanvas = document.createElement('canvas');
-function sampleAlpha(hit) {
-  if (!hit.uv || !hit.object.material.map || !hit.object.material.map.image) return 1;
-  const img = hit.object.material.map.image;
-  if (!_alphaCanvas._img || _alphaCanvas._img !== img) {
-    _alphaCanvas.width = img.width; _alphaCanvas.height = img.height;
-    _alphaCanvas.getContext('2d', { willReadFrequently: true }).drawImage(img, 0, 0);
-    _alphaCanvas._img = img;
-  }
-  const x = Math.floor(hit.uv.x * img.width), y = Math.floor((1 - hit.uv.y) * img.height);
-  return _alphaCanvas.getContext('2d').getImageData(x, y, 1, 1).data[3] / 255;
+  assistant3D.react(text, 'cheer-two-arms', dur);
 }
 function controllerHitsToggle(idx) {
   const ctrl = controllers[idx];
   ctrl.getWorldPosition(_aP);
   ctrl.getWorldQuaternion(_aQ);
   _aDir.set(0, 0, -1).applyQuaternion(_aQ);
-  _aRay.set(_aP, _aDir);
-  _aRay.far = 4;
+  _aRay.set(_aP, _aDir); _aRay.far = 4;
   return _aRay.intersectObject(assistantToggleBtn, false).length > 0;
 }
-
-// Called from VR selectstart. Returns true if the trigger was consumed.
 function assistantHandleVRTrigger(idx) {
   if (!state.isVR) return false;
-  if (controllerHitsToggle(idx)) { setAssistantEnabled(!assistant.enabled); pulseCtrl(idx, 0.3, 30); return true; }
+  if (controllerHitsToggle(idx)) { setAssistantEnabled(!assistant3D.enabled); pulseCtrl(idx, 0.3, 30); return true; }
   if (!assistantOffering()) return false;
-  if (controllerHitsAssistant(idx)) assistantHandover(idx);
-  return true; // pistol not in hand yet
+  const ctrl = controllers[idx];
+  ctrl.getWorldPosition(_aP);
+  ctrl.getWorldQuaternion(_aQ);
+  _aDir.set(0, 0, -1).applyQuaternion(_aQ).normalize();
+  if (assistant3D.rayHits(_aP, _aDir, 6)) assistantHandover(idx);
+  return true;
 }
-
 function updateAssistant(dt) {
-  assistant.clock += dt;
   placeToggle();
-  if (!assistant.enabled) return;
-  cameraLocal(_aCam);
-
-  if (assistant.phase === 'offering') {
-    offerPos(_aP);
-    assistantGroup.position.copy(_aP);
-    assistantGroup.rotation.y = Math.atan2(_aCam.x - assistantGroup.position.x, _aCam.z - assistantGroup.position.z);
-    assistantGroup.updateMatrixWorld(true);
-    if (state.isVR) {
-      pistolOfferWorld(_pistolInHands);
-      for (let i = 0; i < 2; i++) {
-        if (!ctrlReady(i)) continue;
-        controllers[i].getWorldPosition(_aP);
-        _aInv.copy(rangeRoot.quaternion).invert();
-        _aP.sub(rangeRoot.position).applyQuaternion(_aInv);
-        if (_aP.distanceTo(_pistolInHands) < 0.35) { assistantHandover(i); break; }
-      }
+  if (!assistant3D.enabled) return;
+  const cam = renderer.xr.isPresenting ? renderer.xr.getCamera() : camera;
+  cam.getWorldPosition(_aCam);
+  _aInv.copy(rangeRoot.quaternion).invert();
+  _aCam.sub(rangeRoot.position).applyQuaternion(_aInv);
+  assistant3D.update(dt, _aCam);
+  if (assistantOffering() && state.isVR) {
+    assistant3D.getHeldPistolWorldPos(_pistolInHands);
+    for (let i = 0; i < 2; i++) {
+      if (!ctrlReady(i)) continue;
+      controllers[i].getWorldPosition(_aP);
+      if (_aP.distanceTo(_pistolInHands) < 0.38) { assistantHandover(i); break; }
     }
-  } else if (assistant.phase === 'walking') {
-    assistant.walkT += dt;
-    const fade = THREE.MathUtils.clamp(assistant.walkT / 0.6, 0, 1);
-    assistantHand.visible = fade < 1;
-    assistantWatch.visible = true;
-    assistantHand.material.transparent = true;
-    assistantWatch.material.transparent = true;
-    assistantHand.material.opacity = 1 - fade;
-    assistantWatch.material.opacity = fade;
-    assistantHand.material.alphaTest = 0.05;
-    assistantWatch.material.alphaTest = 0.05;
-    const k = THREE.MathUtils.clamp((assistant.walkT - 0.4) / 2.2, 0, 1);
-    const e = k * k * (3 - 2 * k);
-    offerPos(_aP); watchPos(_aDir);
-    assistantGroup.position.lerpVectors(_aP, _aDir, e);
-    if (k > 0 && k < 1) assistantGroup.position.y = Math.abs(Math.sin(k * Math.PI * 5)) * 0.025;
-    else assistantGroup.position.y = 0;
-    if (k >= 1 && fade >= 1) {
-      assistant.phase = 'watching';
-      assistantHand.material.opacity = 1;
-      assistantWatch.material.opacity = 1;
-      assistantHand.material.alphaTest = 0.35;
-      assistantWatch.material.alphaTest = 0.35;
-    }
-  } else {
-    watchPos(_aP);
-    assistantGroup.position.copy(_aP);
-    assistantGroup.position.y = Math.sin(assistant.clock * 1.6) * 0.004;
   }
-
-  // Y-locked billboard facing the camera
-  assistantGroup.rotation.y = Math.atan2(_aCam.x - assistantGroup.position.x, _aCam.z - assistantGroup.position.z);
-  assistantShadow.position.set(assistantGroup.position.x, 0.004, assistantGroup.position.z);
-
-  if (assistant.bubbleT > 0) {
-    assistant.bubbleT -= dt;
-    assistantBubble.visible = assistant.bubbleT > 0;
-    assistantBubble.position.set(assistantGroup.position.x, assistantGroup.position.y + 1.86, assistantGroup.position.z);
-    assistantBubble.rotation.y = assistantGroup.rotation.y;
-    const pop = THREE.MathUtils.clamp((2.4 - assistant.bubbleT) / 0.18, 0.2, 1);
-    assistantBubble.scale.setScalar(pop);
-  }
-  pistolMount.visible = !(assistant.phase === 'offering');
+  pistolMount.visible = !assistantOffering();
 }
-
 assistantReset();
 
 const _sPos = new THREE.Vector3();
